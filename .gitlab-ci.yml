@@ -11,9 +11,6 @@ variables:
   IMAGE_BACKEND: "registry.itcvc.com/administrator/backend"
   IMAGE_FRONTEND: "registry.itcvc.com/administrator/frontend"
   GIT_SSL_NO_VERIFY: "true"
-  # ให้ docker CLI คุยกับ service docker:dind ผ่านพอร์ต 2375 (ปิด TLS ภายใน job)
-  DOCKER_TLS_CERTDIR: ""
-  DOCKER_HOST: "tcp://docker:2375"
 
 default:
   tags:
@@ -63,19 +60,11 @@ test_frontend:
 build_images:
   stage: build
   image: docker:27
-  services:
-    - docker:27-dind
   script:
     - echo "Building Backend Image..."
     - docker build -t $IMAGE_BACKEND:latest ./backend
     - echo "Building Frontend Image..."
     - docker build -t $IMAGE_FRONTEND:latest ./frontend
-    # บันทึก image เป็นไฟล์ ส่งต่อให้ stage push (dind เป็น container ใหม่ทุก job)
-    - docker save $IMAGE_BACKEND:latest $IMAGE_FRONTEND:latest -o images.tar
-  artifacts:
-    paths:
-      - images.tar
-    expire_in: 1 hour
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
 
@@ -85,12 +74,9 @@ build_images:
 push_images:
   stage: push
   image: docker:27
-  services:
-    - docker:27-dind
   needs:
     - build_images
   script:
-    - docker load -i images.tar
     - echo "Logging into Container Registry..."
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin $REGISTRY_HOST
     - echo "Pushing Backend Image..."
