@@ -100,11 +100,11 @@ test  ──►  build  ──►  push  ──►  deploy
 | :--- | :--- | :--- | :--- |
 | test | `test_backend` | ทุก branch | `npm test` — Unit + Integration (ใช้ MySQL service seed ด้วย `ELeave.sql`) |
 | test | `test_frontend` | ทุก branch | `npm run build` |
-| build | `build_images` | `main` | `docker build` backend + frontend แล้ว `docker save` เป็น artifact |
-| push | `push_images` | `main` | `docker load` แล้ว `docker push` ขึ้น `registry.itcvc.com` |
+| build | `build_images` | `main` | `docker build` backend + frontend (ผ่าน `docker.sock` ของ Runner) |
+| push | `push_images` | `main` | `docker push` ขึ้น `registry.itcvc.com` |
 | deploy | `deploy_to_production` | `main` | `scp` compose + SQL → `ssh` ไป `192.168.10.30` → `docker compose pull` / `up -d` |
 
-สิ่งที่ต้องมี: GitLab Runner tag `docker` (ตั้ง `privileged = true` สำหรับ dind) และ CI/CD Variable `SSH_PRIVATE_KEY`
+สิ่งที่ต้องมี: GitLab Runner tag `docker` (mount `/var/run/docker.sock`) และ CI/CD Variable `SSH_PRIVATE_KEY`
 
 ## 🧪 การทดสอบ
 
