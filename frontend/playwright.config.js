@@ -10,8 +10,11 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: process.env.E2E_BASE_URL || 'http://localhost',
+    launchOptions: {
+      slowMo: Number(process.env.SLOW_MO || 0), // ตั้ง SLOW_MO=1000 เพื่อให้วิ่งช้าลงตอนสาธิตกรรมการ
+    },
     trace: 'retain-on-failure',
-    screenshot: 'only-on-failure',
+    screenshot: 'on',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
 })
