@@ -77,3 +77,56 @@
 - [4. ผังงานกระบวนการของผู้ใช้งานระดับ 2 (User Level 2 Flow)](file:///c:/Users/KUY/Desktop/Vecskill/LeaveSystem/docs/4-user-level-2-flow.md)
 - [5. ผังภาพรวมของระบบทั้งหมด (Use Case Diagram)](file:///c:/Users/KUY/Desktop/Vecskill/LeaveSystem/docs/5-usecase-diagram.md)
 - [6. รายละเอียดการออกแบบ RESTful API Specification](file:///c:/Users/KUY/Desktop/Vecskill/LeaveSystem/docs/API_DOCUMENTATION.md)
+
+
+---
+
+## 🌿 Git Branch Strategy
+
+| Branch | หน้าที่ |
+| :--- | :--- |
+| `backend` | งานฝั่ง Backend (API, Unit/Integration Test) |
+| `frontend` | งานฝั่ง Frontend (UI, E2E Test) |
+| `devops` | งาน DevOps (`.gitlab-ci.yml`, Docker, เอกสาร) |
+| `main` | รวมงานทั้งหมด (merge จาก 3 branch ด้านบน) → trigger Build / Push / Deploy |
+
+## 🚀 CI/CD Pipeline (GitLab CI)
+
+```
+test  ──►  build  ──►  push  ──►  deploy
+```
+
+| Stage | Job | รันที่ branch | ทำอะไร |
+| :--- | :--- | :--- | :--- |
+| test | `test_backend` | ทุก branch | `npm test` — Unit + Integration (ใช้ MySQL service seed ด้วย `ELeave.sql`) |
+| test | `test_frontend` | ทุก branch | `npm run build` |
+| build | `build_images` | `main` | `docker build` backend + frontend แล้ว `docker save` เป็น artifact |
+| push | `push_images` | `main` | `docker load` แล้ว `docker push` ขึ้น `registry.itcvc.com` |
+| deploy | `deploy_to_production` | `main` | `scp` compose + SQL → `ssh` ไป `192.168.10.30` → `docker compose pull` / `up -d` |
+
+สิ่งที่ต้องมี: GitLab Runner tag `docker` (ตั้ง `privileged = true` สำหรับ dind) และ CI/CD Variable `SSH_PRIVATE_KEY`
+
+## 🧪 การทดสอบ
+
+**Backend — Unit + Integration (Vitest + Supertest)**
+
+```powershell
+docker compose -f docker-compose-dev.yml up -d db   # MySQL พอร์ต 3340
+cd backend
+npm test
+```
+
+- Unit: `backend/test/role.unit.test.js` — middleware `allowOnlyAdmin`
+- Integration: `backend/test/login.integration.test.js` — `POST /api/login` ผ่านฐานข้อมูลจริง
+
+**E2E (Playwright)** — ต้องรันทั้งระบบก่อน
+
+```powershell
+docker compose up -d --build
+cd frontend
+npx playwright install chromium   # ครั้งแรกครั้งเดียว
+npm run test:e2e
+```
+
+- E2E-001: ผู้ใช้เข้าสู่ระบบสำเร็จ → เห็นหน้า Dashboard
+- E2E-002: ผู้ใช้ส่งข้อมูลสำเร็จ → สร้างใบลา → เห็นข้อความ "สร้างใบลาสำเร็จ"

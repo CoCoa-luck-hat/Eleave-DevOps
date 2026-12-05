@@ -11,75 +11,103 @@ variables:
   IMAGE_BACKEND: "registry.itcvc.com/administrator/backend"
   IMAGE_FRONTEND: "registry.itcvc.com/administrator/frontend"
   GIT_SSL_NO_VERIFY: "true"
+  # ให้ docker CLI คุยกับ service docker:dind ผ่านพอร์ต 2375 (ปิด TLS ภายใน job)
+  DOCKER_TLS_CERTDIR: ""
+  DOCKER_HOST: "tcp://docker:2375"
+
+default:
+  tags:
+    - docker
 
 # ==========================================
-# STAGE 1: TEST (ตรวจสอบการติดตั้งและการคอมไพล์)
+# STAGE 1: TEST (รันทุก branch)
 # ==========================================
 test_backend:
   stage: test
   image: node:22-alpine
-  tags:
-    - docker
+  services:
+    - name: mysql:8.0
+      alias: mysql
+      command: ["--default-authentication-plugin=mysql_native_password"]
+  variables:
+    MYSQL_ROOT_PASSWORD: root_password
+    DB_HOST: mysql
+    DB_PORT: "3306"
+    DB_USERNAME: root
+    DB_PASSWORD: root_password
+    DB_NAME: ELeave
+    TOKEN_KEY: ci-test-key
+  before_script:
+    - apk add --no-cache mysql-client
+    # รอ MySQL พร้อม แล้ว seed ข้อมูลจาก ELeave.sql
+    - for i in $(seq 1 30); do mysqladmin ping -h mysql -uroot -p"$MYSQL_ROOT_PASSWORD" --skip-ssl --silent && break; sleep 2; done
+    - mysql -h mysql -uroot -p"$MYSQL_ROOT_PASSWORD" --skip-ssl < ELeave.sql
   script:
-    - echo "Testing Backend..."
+    - echo "Testing Backend (Unit + Integration)..."
     - cd backend
-    - npm install
-    - node -c index.js
+    - npm ci
+    - npm test
 
 test_frontend:
   stage: test
   image: node:22-alpine
-  tags:
-    - docker
   script:
     - echo "Testing & Building Frontend..."
     - cd frontend
-    - npm install
+    - npm ci
     - npm run build
 
 # ==========================================
-# STAGE 2: BUILD (สร้าง Docker Images)
+# STAGE 2: BUILD (สร้าง Docker Images) — เฉพาะ main
 # ==========================================
 build_images:
   stage: build
-  image: docker:latest
-  tags:
-    - docker
-  before_script:
-    - docker system prune -af --volumes || true
+  image: docker:27
+  services:
+    - docker:27-dind
   script:
     - echo "Building Backend Image..."
     - docker build -t $IMAGE_BACKEND:latest ./backend
-
     - echo "Building Frontend Image..."
     - docker build -t $IMAGE_FRONTEND:latest ./frontend
+    # บันทึก image เป็นไฟล์ ส่งต่อให้ stage push (dind เป็น container ใหม่ทุก job)
+    - docker save $IMAGE_BACKEND:latest $IMAGE_FRONTEND:latest -o images.tar
+  artifacts:
+    paths:
+      - images.tar
+    expire_in: 1 hour
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
 
 # ==========================================
-# STAGE 3: PUSH (ส่ง Images ไปยัง Registry)
+# STAGE 3: PUSH (ส่ง Images ไปยัง Registry) — เฉพาะ main
 # ==========================================
 push_images:
   stage: push
-  image: docker:latest
-  tags:
-    - docker
+  image: docker:27
+  services:
+    - docker:27-dind
+  needs:
+    - build_images
   script:
+    - docker load -i images.tar
     - echo "Logging into Container Registry..."
-    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $REGISTRY_HOST
-
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin $REGISTRY_HOST
     - echo "Pushing Backend Image..."
     - docker push $IMAGE_BACKEND:latest
-
     - echo "Pushing Frontend Image..."
     - docker push $IMAGE_FRONTEND:latest
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
 
 # ==========================================
-# STAGE 4: DEPLOY (Deploy ไปยัง Production VM)
+# STAGE 4: DEPLOY (Deploy ไปยัง Production VM) — เฉพาะ main
 # ==========================================
 deploy_to_production:
   stage: deploy
   image: alpine:latest
-  tags:
-    - docker
+  needs:
+    - push_images
   before_script:
     - apk add --no-cache openssh-client
     - mkdir -p ~/.ssh
@@ -91,12 +119,13 @@ deploy_to_production:
     # 1. ส่งไฟล์ Docker Compose และ SQL เริ่มต้นไปยังเซิร์ฟเวอร์
     - scp -i ~/.ssh/id_ed25519 docker-compose.yaml $PRODUCTION_USER@$PRODUCTION_IP:/root/docker-compose.yaml
     - scp -i ~/.ssh/id_ed25519 ELeave.sql $PRODUCTION_USER@$PRODUCTION_IP:/root/ELeave.sql
-
     # 2. เข้าเซิร์ฟเวอร์ผ่าน SSH เพื่อ Login Registry และสั่ง Compose อัปเดตบริการ
     - |
       ssh -i ~/.ssh/id_ed25519 $PRODUCTION_USER@$PRODUCTION_IP "
-        docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $REGISTRY_HOST &&
+        echo '$CI_REGISTRY_PASSWORD' | docker login -u '$CI_REGISTRY_USER' --password-stdin $REGISTRY_HOST &&
         cd /root &&
-        docker compose pull &&
-        docker compose up -d --force-recreate
+        docker compose pull backend frontend &&
+        docker compose up -d --no-build --force-recreate
       "
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
